@@ -631,12 +631,16 @@ test('runCleanup：校验目录形态后走 filemanager delete', async () => {
 
 // ───────── 登录 ─────────
 
-test('webLogin：pan.baidu.com 读 Cookie，BDUSS 到手即完成', () => {
+test('webLogin：pan.baidu.com 读 Cookie，BDUSS + 网盘侧 STOKEN 采齐才完成', () => {
   const { driver } = newDriver();
   const target = driver.webLogin();
   assert.equal(target.url, 'https://pan.baidu.com/');
   assert.equal(target.capture, 'cookie');
-  assert.deepEqual(target.readyWhen, { type: 'cookie_has', names: ['BDUSS'] });
+  // 只看 BDUSS 会在网盘侧会话同步前关页（2026-12-25 真机实锤：登录 1 秒内验证 -6）
+  assert.deepEqual(target.readyWhen, { type: 'cookie_has', names: ['BDUSS', 'STOKEN'] });
+  // 采到齐了还要等 Cookie 在网盘首页上稳定（登录瞬间的 STOKEN 是旧的）
+  assert.equal(target.settleCookies, true);
+  assert.deepEqual(target.readyUrl, ['pan.baidu.com/disk/main']);
   assert.equal(target.userAgent, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36');
   // wenxi 打开登录页前清该平台 cookie（残留 passport 半登录态会干扰官方页）
   assert.deepEqual(target.clearCookieDomains, ['https://pan.baidu.com', 'https://passport.baidu.com']);
@@ -656,11 +660,39 @@ test('网页登录：BDUSS Cookie → 校验账号 → done', async () => {
     assert.equal(step.web.url, `${WEB}/`);
     const again = await driver.loginPoll({ input: { webResult: { cookies: 'STOKEN=x' } }, data });
     assert.equal(again.kind, 'web', '未拿到 BDUSS 继续等待');
+    // 只有 BDUSS：已登录但网盘侧会话未同步，留在页面等（不发验证请求）
+    const syncing = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz' } }, data });
+    assert.equal(syncing.kind, 'web');
+    assert.match(syncing.message, /正在完成网盘登录状态/);
+    assert.equal(fake.urls(`${WEB}/api/list`).length, 0);
     const done = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz; STOKEN=q' } }, data });
     assert.equal(done.kind, 'done');
     assert.equal(done.credentials.primary, 'BDUSS=zz; STOKEN=q');
     assert.match(done.credentials.installationDevice, /^[A-F0-9]{32}\|0$/);
     assert.equal(done.account.name, '百度用户');
+  } finally {
+    fake.restore();
+  }
+});
+
+test('登录验证：网盘接口暂报未登录时自动重试，仍不行才判失效', async () => {
+  let lists = 0;
+  const fake = installFake((method, url) => {
+    if (url.startsWith(`${WEB}/api/list`)) {
+      lists += 1;
+      return lists <= 2 ? { status: 200, body: { errno: -6 } } : { status: 200, body: { errno: 0, list: [] } };
+    }
+    if (url.startsWith(`${WEB}/api/quota`)) return { status: 200, body: { errno: 0, used: '1', total: '2' } };
+    return null;
+  });
+  try {
+    const { driver } = newDriver();
+    const data = {};
+    await driver.loginStart({ mode: 'web', input: {}, data });
+    // 首次 app 路线 -6 → web 回退 -6 → 重试轮通过
+    const done = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz; STOKEN=q' } }, data });
+    assert.equal(done.kind, 'done');
+    assert.ok(lists >= 3 && lists <= 8, `应经历重试后通过，实际列表请求 ${lists} 次`);
   } finally {
     fake.restore();
   }
@@ -780,7 +812,10 @@ test('扫码登录：桥模式切换 → 失效刷新 → Cookie 完成', async 
     });
     assert.equal(scanned.message, '已扫码，请在手机百度网盘中确认');
 
-    const done = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz' } }, data });
+    // 扫码确认后：先只见 BDUSS（网盘侧会话未同步，继续等），STOKEN 到手才完成
+    const syncing = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz' } }, data });
+    assert.equal(syncing.kind, 'web');
+    const done = await driver.loginPoll({ input: { webResult: { cookies: 'BDUSS=zz; STOKEN=q' } }, data });
     assert.equal(done.kind, 'done');
   } finally {
     fake.restore();

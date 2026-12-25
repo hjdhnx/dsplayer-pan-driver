@@ -113,6 +113,7 @@ class XDriver {
 - 天翼的 web 描述带 `capture:'script'` 时 `url` 可能是服务生成的 `data:text/html` 验证页（滑块 / 点选手势采集），壳照常加载即可。
 - `pageScript`（可选）：`capture` 非 `script` 时壳随轮询周期执行的页面辅助 JS（不采集返回值）。百度网页登录用它把官方登录弹窗压回手机可视区。
 - `wideViewport: false`（可选，默认 true）：`desktopMode` 页面在手机上若内容比屏幕宽，壳会按内容宽度重载并缩到一屏（可双指缩放）。窄屏下本就自适应良好的页面（百度）置 false 关闭。
+- `settleCookies: true`（可选，+ `readyUrl: ['pan.baidu.com/disk/main']`）：登录态 Cookie 齐了还不算完——连续采集到的 Cookie 串要稳定一段（落在 `readyUrl` 之一上 1.5s、别处 5s）才完成采集；手动点「完成」不受此限。百度登录刚成功时罐里的 `STOKEN` 是旧的，页面跳回网盘首页才换成有效的那份（2026-12-25 真机实锤：采早了驱动验证必报「登录已失效」）。
 - `capture:'localStorage'`：`storageKeys` 全部有值即自动完成（同 `readyWhen` 全集语义）。
 - 短信 step 可带 `resend: true` 声明支持重发：壳给出「重新发送」入口，回传 `input.resend === true`。
 - **多步骤登录复用同一采集页**（百度短信 / 扫码）：`capture:'script'` 的观察步骤每轮都返回非空快照，壳不能「非空即关页重开」——同一 `flowId` 的连续 web 步骤须复用同一个 WebView（脚本结果与上次相同则不上报），流程结束才关页；`webResult` 放在 `input.webResult`。
